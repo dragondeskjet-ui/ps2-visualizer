@@ -189,6 +189,10 @@ impl SpectrumAnalyzer {
             .clamp(0.0, 1.0);
     }
 
+    pub fn features(&self) -> AudioFeatures {
+        self.features
+    }
+
     fn decay_towards_zero(&mut self, dt: f32) {
         let k = (-dt * 6.0).exp();
         self.features.sub_bass *= k;

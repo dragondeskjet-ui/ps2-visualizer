@@ -1,4 +1,5 @@
 use std::f32::consts::TAU;
+use std::path::Path;
 use std::sync::Arc;
 
 use anyhow::{Result, anyhow};
@@ -45,10 +46,13 @@ const QUAD_VERTICES: [QuadVertex; 4] = [
 const QUAD_INDICES: [u16; 6] = [0, 1, 2, 0, 2, 3];
 
 pub struct ParticleRenderer {
-    surface: wgpu::Surface<'static>,
+    surface: Option<wgpu::Surface<'static>>,
+    surface_config: Option<wgpu::SurfaceConfiguration>,
     device: wgpu::Device,
     queue: wgpu::Queue,
-    config: wgpu::SurfaceConfiguration,
+    format: wgpu::TextureFormat,
+    width: u32,
+    height: u32,
     pipeline: wgpu::RenderPipeline,
     quad_vb: wgpu::Buffer,
     quad_ib: wgpu::Buffer,
@@ -115,6 +119,70 @@ impl ParticleRenderer {
         };
         surface.configure(&device, &config);
 
+        Self::init_with_device(
+            device,
+            queue,
+            Some(surface),
+            Some(config),
+            format,
+            width,
+            height,
+        )
+    }
+
+    /// Initializes a headless offscreen Metal renderer (used for CI screenshot capture).
+    pub fn new_headless(width: u32, height: u32) -> Result<Self> {
+        let instance = wgpu::Instance::new(wgpu::InstanceDescriptor {
+            backends: wgpu::Backends::all(),
+            ..Default::default()
+        });
+
+        let adapter = pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+            power_preference: wgpu::PowerPreference::LowPower,
+            compatible_surface: None,
+            force_fallback_adapter: false,
+        }))
+        .or_else(|| {
+            pollster::block_on(instance.request_adapter(&wgpu::RequestAdapterOptions {
+                power_preference: wgpu::PowerPreference::LowPower,
+                compatible_surface: None,
+                force_fallback_adapter: true,
+            }))
+        })
+        .ok_or_else(|| anyhow!("No se encontró ningún adaptador Metal/GPU headless"))?;
+
+        let (device, queue) = pollster::block_on(adapter.request_device(
+            &wgpu::DeviceDescriptor {
+                label: Some("ps2-viz-headless"),
+                required_features: wgpu::Features::empty(),
+                required_limits: wgpu::Limits::downlevel_defaults()
+                    .using_resolution(adapter.limits()),
+                memory_hints: wgpu::MemoryHints::MemoryUsage,
+            },
+            None,
+        ))
+        .map_err(|e| anyhow!("No se pudo inicializar el dispositivo GPU headless: {e}"))?;
+
+        Self::init_with_device(
+            device,
+            queue,
+            None,
+            None,
+            wgpu::TextureFormat::Rgba8UnormSrgb,
+            width.max(1),
+            height.max(1),
+        )
+    }
+
+    fn init_with_device(
+        device: wgpu::Device,
+        queue: wgpu::Queue,
+        surface: Option<wgpu::Surface<'static>>,
+        surface_config: Option<wgpu::SurfaceConfiguration>,
+        format: wgpu::TextureFormat,
+        width: u32,
+        height: u32,
+    ) -> Result<Self> {
         let shader = device.create_shader_module(wgpu::ShaderModuleDescriptor {
             label: Some("ps2-particle-shader"),
             source: wgpu::ShaderSource::Wgsl(include_str!("shader.wgsl").into()),
@@ -195,7 +263,7 @@ impl ParticleRenderer {
                 entry_point: Some("fs_main"),
                 compilation_options: Default::default(),
                 targets: &[Some(wgpu::ColorTargetState {
-                    format: config.format,
+                    format,
                     blend: Some(wgpu::BlendState {
                         color: wgpu::BlendComponent {
                             src_factor: wgpu::BlendFactor::SrcAlpha,
@@ -246,9 +314,12 @@ impl ParticleRenderer {
 
         Ok(Self {
             surface,
+            surface_config,
             device,
             queue,
-            config,
+            format,
+            width,
+            height,
             pipeline,
             quad_vb,
             quad_ib,
@@ -273,33 +344,28 @@ impl ParticleRenderer {
     }
 
     pub fn surface_format(&self) -> wgpu::TextureFormat {
-        self.config.format
+        self.format
     }
 
     pub fn surface_size(&self) -> (u32, u32) {
-        (self.config.width, self.config.height)
+        (self.width, self.height)
     }
 
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
-            self.config.width = width;
-            self.config.height = height;
-            self.surface.configure(&self.device, &self.config);
+            self.width = width;
+            self.height = height;
+            if let (Some(surface), Some(cfg)) = (&self.surface, &mut self.surface_config) {
+                cfg.width = width;
+                cfg.height = height;
+                surface.configure(&self.device, cfg);
+            }
         }
     }
 
-    pub fn render_with_overlay(
-        &mut self,
-        elapsed: f32,
-        features: &AudioFeatures,
-        egui_renderer: &mut egui_wgpu::Renderer,
-        paint_jobs: &[egui::ClippedPrimitive],
-        textures_delta: &egui::TexturesDelta,
-        screen_descriptor: &egui_wgpu::ScreenDescriptor,
-    ) -> Result<(), wgpu::SurfaceError> {
-        let aspect = self.config.width.max(1) as f32 / self.config.height.max(1) as f32;
+    fn write_uniforms(&self, elapsed: f32, features: &AudioFeatures) {
+        let aspect = self.width.max(1) as f32 / self.height.max(1) as f32;
 
-        // Smooth orbital camera (auto-drift + user mouse orbit/zoom + beat pulse)
         let cam_yaw = elapsed * 0.18 + self.cam_yaw_offset;
         let cam_pitch = (self.cam_pitch + (elapsed * 0.25).sin() * 0.08).clamp(-1.35, 1.35);
         let cam_dist = (self.cam_distance - features.beat * 0.42 - features.sub_bass * 0.32)
@@ -342,26 +408,26 @@ impl ParticleRenderer {
 
         self.queue
             .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
+    }
 
+    #[allow(clippy::too_many_arguments)]
+    fn encode_passes(
+        &self,
+        encoder: &mut wgpu::CommandEncoder,
+        view_tex: &wgpu::TextureView,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        paint_jobs: &[egui::ClippedPrimitive],
+        textures_delta: &egui::TexturesDelta,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+    ) {
         for (id, delta) in &textures_delta.set {
             egui_renderer.update_texture(&self.device, &self.queue, *id, delta);
         }
 
-        let frame = self.surface.get_current_texture()?;
-        let view_tex = frame
-            .texture
-            .create_view(&wgpu::TextureViewDescriptor::default());
-
-        let mut encoder = self
-            .device
-            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
-                label: Some("ps2-render-encoder"),
-            });
-
         egui_renderer.update_buffers(
             &self.device,
             &self.queue,
-            &mut encoder,
+            encoder,
             paint_jobs,
             screen_descriptor,
         );
@@ -370,7 +436,7 @@ impl ParticleRenderer {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
                 label: Some("ps2-particle-pass"),
                 color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                    view: &view_tex,
+                    view: view_tex,
                     resolve_target: None,
                     ops: wgpu::Operations {
                         load: wgpu::LoadOp::Clear(wgpu::Color {
@@ -400,7 +466,7 @@ impl ParticleRenderer {
                 .begin_render_pass(&wgpu::RenderPassDescriptor {
                     label: Some("egui-liquid-glass-pass"),
                     color_attachments: &[Some(wgpu::RenderPassColorAttachment {
-                        view: &view_tex,
+                        view: view_tex,
                         resolve_target: None,
                         ops: wgpu::Operations {
                             load: wgpu::LoadOp::Load,
@@ -415,6 +481,41 @@ impl ParticleRenderer {
 
             egui_renderer.render(&mut ui_pass, paint_jobs, screen_descriptor);
         }
+    }
+
+    pub fn render_with_overlay(
+        &mut self,
+        elapsed: f32,
+        features: &AudioFeatures,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        paint_jobs: &[egui::ClippedPrimitive],
+        textures_delta: &egui::TexturesDelta,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+    ) -> Result<(), wgpu::SurfaceError> {
+        let Some(surface) = &self.surface else {
+            return Ok(());
+        };
+        self.write_uniforms(elapsed, features);
+
+        let frame = surface.get_current_texture()?;
+        let view_tex = frame
+            .texture
+            .create_view(&wgpu::TextureViewDescriptor::default());
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ps2-render-encoder"),
+            });
+
+        self.encode_passes(
+            &mut encoder,
+            &view_tex,
+            egui_renderer,
+            paint_jobs,
+            textures_delta,
+            screen_descriptor,
+        );
 
         self.queue.submit(Some(encoder.finish()));
         frame.present();
@@ -422,6 +523,120 @@ impl ParticleRenderer {
         for id in &textures_delta.free {
             egui_renderer.free_texture(id);
         }
+        Ok(())
+    }
+
+    /// Renders a full 3D + Liquid Glass UI frame offscreen and saves it as a PNG.
+    #[allow(clippy::too_many_arguments)]
+    pub fn render_to_png(
+        &mut self,
+        out_path: &Path,
+        elapsed: f32,
+        features: &AudioFeatures,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        paint_jobs: &[egui::ClippedPrimitive],
+        textures_delta: &egui::TexturesDelta,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+    ) -> Result<()> {
+        self.write_uniforms(elapsed, features);
+
+        let tex = self.device.create_texture(&wgpu::TextureDescriptor {
+            label: Some("ps2-offscreen-tex"),
+            size: wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+            mip_level_count: 1,
+            sample_count: 1,
+            dimension: wgpu::TextureDimension::D2,
+            format: self.format,
+            usage: wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC,
+            view_formats: &[],
+        });
+        let view_tex = tex.create_view(&wgpu::TextureViewDescriptor::default());
+
+        let unpadded_row = self.width * 4;
+        let align = wgpu::COPY_BYTES_PER_ROW_ALIGNMENT;
+        let padded_row = unpadded_row.div_ceil(align) * align;
+
+        let staging = self.device.create_buffer(&wgpu::BufferDescriptor {
+            label: Some("ps2-offscreen-staging"),
+            size: (padded_row * self.height) as u64,
+            usage: wgpu::BufferUsages::COPY_DST | wgpu::BufferUsages::MAP_READ,
+            mapped_at_creation: false,
+        });
+
+        let mut encoder = self
+            .device
+            .create_command_encoder(&wgpu::CommandEncoderDescriptor {
+                label: Some("ps2-offscreen-encoder"),
+            });
+
+        self.encode_passes(
+            &mut encoder,
+            &view_tex,
+            egui_renderer,
+            paint_jobs,
+            textures_delta,
+            screen_descriptor,
+        );
+
+        encoder.copy_texture_to_buffer(
+            wgpu::ImageCopyTexture {
+                texture: &tex,
+                mip_level: 0,
+                origin: wgpu::Origin3d::ZERO,
+                aspect: wgpu::TextureAspect::All,
+            },
+            wgpu::ImageCopyBuffer {
+                buffer: &staging,
+                layout: wgpu::ImageDataLayout {
+                    offset: 0,
+                    bytes_per_row: Some(padded_row),
+                    rows_per_image: Some(self.height),
+                },
+            },
+            wgpu::Extent3d {
+                width: self.width,
+                height: self.height,
+                depth_or_array_layers: 1,
+            },
+        );
+
+        self.queue.submit(Some(encoder.finish()));
+
+        let slice = staging.slice(..);
+        let (tx, rx) = std::sync::mpsc::channel();
+        slice.map_async(wgpu::MapMode::Read, move |res| {
+            let _ = tx.send(res);
+        });
+        self.device.poll(wgpu::Maintain::Wait);
+        rx.recv()??;
+
+        let data = slice.get_mapped_range();
+        let mut pixels = Vec::with_capacity((unpadded_row * self.height) as usize);
+        for row in 0..self.height as usize {
+            let start = row * padded_row as usize;
+            pixels.extend_from_slice(&data[start..start + unpadded_row as usize]);
+        }
+        drop(data);
+        staging.unmap();
+
+        for id in &textures_delta.free {
+            egui_renderer.free_texture(id);
+        }
+
+        if let Some(parent) = out_path.parent() {
+            std::fs::create_dir_all(parent)?;
+        }
+        image::save_buffer(
+            out_path,
+            &pixels,
+            self.width,
+            self.height,
+            image::ColorType::Rgba8,
+        )?;
         Ok(())
     }
 }
@@ -476,4 +691,3 @@ mod tests {
         assert_eq!(particles.len(), PARTICLE_COUNT as usize);
     }
 }
-
