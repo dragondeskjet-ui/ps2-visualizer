@@ -30,6 +30,7 @@ pub fn capture_all(out_dir: &Path) -> Result<()> {
         false,
     );
     let egui_ctx = egui::Context::default();
+    egui_ctx.style_mut(|s| s.animation_time = 0.0);
     let mut ui = LiquidGlassUi::new();
     let shared_eq = Arc::new(SharedEq::new());
 
