@@ -121,22 +121,26 @@ impl SpectrumAnalyzer {
         }
 
         let norm = 2.0 / (FFT_SIZE as f32 * 0.5); // Compensate Hann window coherent gain
-        let bin_hz = self.sample_rate / FFT_SIZE as f32;
 
-        // Compute 32 logarithmic bands
+        // Compute 32 logarithmic bands (RMS + peak blend so narrow highs don't get diluted)
         let mut raw_bands = [0.0f32; NUM_BANDS];
         for (b_idx, &(start_bin, end_bin)) in self.band_ranges.iter().enumerate() {
             let mut sum_sq = 0.0f32;
+            let mut peak = 0.0f32;
             let count = (end_bin - start_bin).max(1) as f32;
             for bin in start_bin..end_bin {
                 let mag = self.scratch_out[bin].norm() * norm;
                 sum_sq += mag * mag;
+                if mag > peak {
+                    peak = mag;
+                }
             }
             let rms = (sum_sq / count).sqrt();
-            // Perceptual dB compression (-60 dB .. 0 dB mapped to 0.0 .. 1.0)
-            let db = 20.0 * (rms + 1e-6).log10();
+            let level = rms * 0.55 + peak * 0.45;
+            // Perceptual dB compression (-58 dB .. -6 dB mapped to 0.0 .. 1.0)
+            let db = 20.0 * (level + 1e-6).log10();
             let normalized = ((db + 58.0) / 52.0).clamp(0.0, 1.0);
-            raw_bands[b_idx] = normalized.powf(1.25);
+            raw_bands[b_idx] = normalized.powf(1.2);
         }
 
         // Smooth bands (fast attack, smooth exponential decay)
@@ -152,11 +156,11 @@ impl SpectrumAnalyzer {
             self.features.bands[i] += (target - self.features.bands[i]) * alpha;
         }
 
-        // Macro perceptual bands
-        let sub_bass = band_avg(&self.scratch_out, norm, bin_hz, 20.0, 65.0);
-        let bass = band_avg(&self.scratch_out, norm, bin_hz, 65.0, 250.0);
-        let mids = band_avg(&self.scratch_out, norm, bin_hz, 250.0, 2200.0);
-        let highs = band_avg(&self.scratch_out, norm, bin_hz, 2200.0, 14000.0);
+        // Macro perceptual bands weighted across logarithmic octaves (with peak sensitivity)
+        let sub_bass = macro_band(&raw_bands[0..4]);
+        let bass = macro_band(&raw_bands[4..11]);
+        let mids = macro_band(&raw_bands[11..22]);
+        let highs = macro_band(&raw_bands[22..32]);
 
         self.features.sub_bass = smooth_val(self.features.sub_bass, sub_bass, dt, 30.0, 10.0);
         self.features.bass = smooth_val(self.features.bass, bass, dt, 32.0, 11.0);
@@ -205,23 +209,13 @@ fn smooth_val(current: f32, target: f32, dt: f32, attack_hz: f32, decay_hz: f32)
     current + (target - current) * alpha
 }
 
-fn band_avg(
-    bins: &[realfft::num_complex::Complex<f32>],
-    norm: f32,
-    bin_hz: f32,
-    f_min: f32,
-    f_max: f32,
-) -> f32 {
-    let start = ((f_min / bin_hz).floor() as usize).clamp(1, bins.len() - 1);
-    let end = ((f_max / bin_hz).ceil() as usize).clamp(start + 1, bins.len());
-    let mut sum_sq = 0.0f32;
-    for b in &bins[start..end] {
-        let m = b.norm() * norm;
-        sum_sq += m * m;
+fn macro_band(slice: &[f32]) -> f32 {
+    if slice.is_empty() {
+        return 0.0;
     }
-    let rms = (sum_sq / (end - start) as f32).sqrt();
-    let db = 20.0 * (rms + 1e-6).log10();
-    ((db + 58.0) / 52.0).clamp(0.0, 1.0).powf(1.2)
+    let avg = slice.iter().sum::<f32>() / slice.len() as f32;
+    let peak = slice.iter().copied().fold(0.0f32, f32::max);
+    (avg * 0.45 + peak * 0.55).clamp(0.0, 1.0)
 }
 
 fn compute_log_bands(sample_rate: f32, fft_size: usize, num_bands: usize) -> Vec<(usize, usize)> {
