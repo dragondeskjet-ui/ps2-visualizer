@@ -230,19 +230,27 @@ fn render_shot(
     if show_hud {
         ui.hud_alpha = 1.0;
         ui.notify_interaction();
-        let raw_input = make_raw_input(width, height, ppp);
         let preset = renderer.preset;
-        let output = egui_ctx.run(raw_input, |ctx| {
-            let _ = ui.render(ctx, 0.016, snapshot, features, shared_eq, preset, 0.86);
-        });
+        // Run 2 layout passes when drawer visibility changes so egui settles Area bounds
+        let mut last_output = None;
+        for _ in 0..2 {
+            let raw_input = make_raw_input(width, height, ppp);
+            let output = egui_ctx.run(raw_input, |ctx| {
+                let _ = ui.render(ctx, 0.016, snapshot, features, shared_eq, preset, 0.86);
+            });
+            renderer.sync_egui_textures(egui_renderer, &output.textures_delta);
+            last_output = Some(output);
+        }
+        let output = last_output.expect("egui output");
         let paint_jobs = egui_ctx.tessellate(output.shapes, ppp);
+        let empty_delta = egui::TexturesDelta::default();
         renderer.render_to_png(
             path,
             elapsed,
             features,
             egui_renderer,
             &paint_jobs,
-            &output.textures_delta,
+            &empty_delta,
             &screen_desc,
         )
     } else {

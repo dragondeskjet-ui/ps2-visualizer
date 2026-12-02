@@ -126,9 +126,9 @@ impl LiquidGlassUi {
         }
 
         let alpha = self.hud_alpha;
-        let glass_fill = rgba(14, 20, 38, 154, alpha);
-        let glass_elevated = rgba(20, 29, 54, 184, alpha);
-        let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 58, alpha));
+        let glass_fill = rgba(10, 14, 28, 208, alpha);
+        let glass_elevated = rgba(14, 20, 38, 228, alpha);
+        let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 76, alpha));
         let inner_pill_fill = rgba(255, 255, 255, 18, alpha);
         let accent = rgba(96, 218, 255, 240, alpha);
         let text_primary = rgba(242, 247, 255, 245, alpha);
