@@ -1,0 +1,27 @@
+[package]
+name = "ps2-visualizer"
+version = "0.1.0"
+edition = "2024"
+description = "Hi-Fi Rust audio player (FLAC, ALAC, AAC, MP3, MP4, Dolby) & 3D PS2 particle visualizer with Liquid Glass UI for macOS"
+
+[dependencies]
+anyhow = "1.0"
+cpal = "0.15"
+ringbuf = "0.4"
+symphonia = { version = "0.5", features = [
+    "aac",
+    "alac",
+    "flac",
+    "isomp4",
+    "mp3",
+    "ogg",
+    "pcm",
+    "vorbis",
+    "wav",
+] }
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1
+strip = true
