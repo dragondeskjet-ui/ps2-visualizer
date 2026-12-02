@@ -351,6 +351,19 @@ impl ParticleRenderer {
         (self.width, self.height)
     }
 
+    pub fn sync_egui_textures(
+        &self,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        textures_delta: &egui::TexturesDelta,
+    ) {
+        for (id, delta) in &textures_delta.set {
+            egui_renderer.update_texture(&self.device, &self.queue, *id, delta);
+        }
+        for id in &textures_delta.free {
+            egui_renderer.free_texture(id);
+        }
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.width = width;

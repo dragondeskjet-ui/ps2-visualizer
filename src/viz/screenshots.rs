@@ -93,10 +93,10 @@ pub fn capture_all(out_dir: &Path) -> Result<()> {
         last_error: None,
     };
 
-    // Warm up 2 egui layout frames so animations/styles settle cleanly
+    // Warm up 2 egui layout frames and sync initial font/artwork textures
     for _ in 0..2 {
         let raw_input = make_raw_input(width, height, ppp);
-        let _ = egui_ctx.run(raw_input, |ctx| {
+        let out = egui_ctx.run(raw_input, |ctx| {
             let _ = ui.render(
                 ctx,
                 0.016,
@@ -107,6 +107,7 @@ pub fn capture_all(out_dir: &Path) -> Result<()> {
                 0.86,
             );
         });
+        renderer.sync_egui_textures(&mut egui_renderer, &out.textures_delta);
     }
 
     // 1. PS2 Nebula Core + Liquid Glass HUD + Album Art

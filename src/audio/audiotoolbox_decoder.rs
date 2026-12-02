@@ -1,5 +1,7 @@
+#[cfg(not(target_os = "macos"))]
 use std::path::Path;
 
+#[cfg(not(target_os = "macos"))]
 use anyhow::Result;
 
 use super::{AudioDecoder, TrackInfo};
