@@ -1,0 +1,38 @@
+name: macOS CI & Intel Release Build
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  build-and-test:
+    runs-on: macos-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Setup Rust toolchain with x86_64-apple-darwin target
+        uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: x86_64-apple-darwin
+
+      - name: Cache Cargo registry and build
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run unit tests
+        run: cargo test
+
+      - name: Build release binary for Intel Mac (x86_64-apple-darwin)
+        run: cargo build --release --target x86_64-apple-darwin
+
+      - name: Upload Intel macOS binary artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: ps2-visualizer-macos-intel
+          path: target/x86_64-apple-darwin/release/ps2-visualizer
+          if-no-files-found: error

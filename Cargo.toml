@@ -6,7 +6,11 @@ description = "Hi-Fi Rust audio player (FLAC, ALAC, AAC, MP3, MP4, Dolby) & 3D P
 
 [dependencies]
 anyhow = "1.0"
+bytemuck = { version = "1.18", features = ["derive"] }
 cpal = "0.15"
+glam = "0.29"
+pollster = "0.4"
+realfft = "3.4"
 ringbuf = "0.4"
 symphonia = { version = "0.5", features = [
     "aac",
@@ -19,6 +23,8 @@ symphonia = { version = "0.5", features = [
     "vorbis",
     "wav",
 ] }
+wgpu = "23.0"
+winit = "0.30"
 
 [profile.release]
 opt-level = 3
