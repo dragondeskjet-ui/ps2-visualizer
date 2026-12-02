@@ -246,12 +246,14 @@ mod tests {
         let sr = 48_000;
         let mut analyzer = SpectrumAnalyzer::new(sr);
 
-        // Feed a pure 90 Hz bass sine wave
+        // Feed a pure 90 Hz bass sine wave over a few frames so attack smoothing settles
         let bass_wave: Vec<f32> = (0..FFT_SIZE)
             .map(|i| (TAU * 90.0 * i as f32 / sr as f32).sin() * 0.8)
             .collect();
         analyzer.push_samples(&bass_wave);
-        analyzer.compute_fft(0.05);
+        for _ in 0..5 {
+            analyzer.compute_fft(0.033);
+        }
         assert!(analyzer.features.bass > 0.5, "bass={}", analyzer.features.bass);
         assert!(analyzer.features.highs < 0.05, "highs={}", analyzer.features.highs);
 
@@ -261,7 +263,9 @@ mod tests {
             .map(|i| (TAU * 7000.0 * i as f32 / sr as f32).sin() * 0.8)
             .collect();
         treble_analyzer.push_samples(&treble_wave);
-        treble_analyzer.compute_fft(0.05);
+        for _ in 0..5 {
+            treble_analyzer.compute_fft(0.033);
+        }
         assert!(
             treble_analyzer.features.highs > 0.5,
             "highs={}",
