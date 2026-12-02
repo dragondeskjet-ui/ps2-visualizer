@@ -96,7 +96,7 @@ impl LiquidGlassUi {
         let alpha = self.hud_alpha;
         let glass_fill = rgba(14, 20, 38, 152, alpha);
         let glass_elevated = rgba(22, 31, 58, 178, alpha);
-        let rim_stroke = Stroke::new(1.0, rgba(220, 238, 255, 58, alpha));
+        let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 58, alpha));
         let inner_pill_fill = rgba(255, 255, 255, 18, alpha);
         let accent = rgba(96, 218, 255, 240, alpha);
         let text_primary = rgba(242, 247, 255, 245, alpha);
@@ -137,7 +137,7 @@ impl LiquidGlassUi {
 
                             Frame::none()
                                 .fill(inner_pill_fill)
-                                .stroke(Stroke::new(0.8, rgba(160, 225, 255, 50, alpha)))
+                                .stroke(Stroke::new(0.8_f32, rgba(160, 225, 255, 50, alpha)))
                                 .rounding(Rounding::same(14.0))
                                 .inner_margin(Margin::symmetric(10.0, 4.0))
                                 .show(ui, |ui| {
@@ -162,9 +162,9 @@ impl LiquidGlassUi {
                                     rgba(255, 255, 255, 14, alpha)
                                 };
                                 let btn_stroke = if selected {
-                                    Stroke::new(1.0, rgba(120, 230, 255, 165, alpha))
+                                    Stroke::new(1.0_f32, rgba(120, 230, 255, 165, alpha))
                                 } else {
-                                    Stroke::new(0.8, rgba(255, 255, 255, 26, alpha))
+                                    Stroke::new(0.8_f32, rgba(255, 255, 255, 26, alpha))
                                 };
                                 let btn = egui::Button::new(
                                     RichText::new(*label)
@@ -192,7 +192,7 @@ impl LiquidGlassUi {
                     .show(ctx, |ui| {
                         Frame::none()
                             .fill(rgba(48, 22, 34, 190, alpha))
-                            .stroke(Stroke::new(1.0, rgba(255, 145, 165, 120, alpha)))
+                            .stroke(Stroke::new(1.0_f32, rgba(255, 145, 165, 120, alpha)))
                             .rounding(Rounding::same(14.0))
                             .inner_margin(Margin::symmetric(14.0, 6.0))
                             .show(ui, |ui| {
@@ -252,13 +252,16 @@ impl LiquidGlassUi {
                                     .color(text_muted),
                                 );
                             } else {
+                                let mut queue_interacted = false;
+                                let current_idx = self.current_index;
                                 ScrollArea::vertical().max_height(170.0).show(ui, |ui| {
-                                    for (i, path) in self.queue.iter().enumerate() {
-                                        let is_current = self.current_index == Some(i);
-                                        let name = path
+                                    for i in 0..self.queue.len() {
+                                        let is_current = current_idx == Some(i);
+                                        let name = self.queue[i]
                                             .file_name()
                                             .and_then(|n| n.to_str())
-                                            .unwrap_or("Pista");
+                                            .unwrap_or("Pista")
+                                            .to_string();
                                         let row_fill = if is_current {
                                             rgba(96, 218, 255, 42, alpha)
                                         } else {
@@ -288,7 +291,7 @@ impl LiquidGlassUi {
                                                     );
                                                     if resp.clicked() {
                                                         actions.push(UiAction::PlayIndex(i));
-                                                        self.notify_interaction();
+                                                        queue_interacted = true;
                                                     }
                                                     ui.with_layout(
                                                         Layout::right_to_left(Align::Center),
@@ -304,7 +307,7 @@ impl LiquidGlassUi {
                                                                 actions.push(
                                                                     UiAction::RemoveQueueIndex(i),
                                                                 );
-                                                                self.notify_interaction();
+                                                                queue_interacted = true;
                                                             }
                                                         },
                                                     );
@@ -313,6 +316,9 @@ impl LiquidGlassUi {
                                         ui.add_space(3.0);
                                     }
                                 });
+                                if queue_interacted {
+                                    self.notify_interaction();
+                                }
                             }
                         });
                 });
@@ -491,9 +497,9 @@ fn glass_button(ui: &mut egui::Ui, text: &str, primary: bool, alpha: f32) -> egu
         rgba(255, 255, 255, 18, alpha)
     };
     let stroke = if primary {
-        Stroke::new(1.0, rgba(130, 232, 255, 150, alpha))
+        Stroke::new(1.0_f32, rgba(130, 232, 255, 150, alpha))
     } else {
-        Stroke::new(0.8, rgba(255, 255, 255, 38, alpha))
+        Stroke::new(0.8_f32, rgba(255, 255, 255, 38, alpha))
     };
 
     ui.add(
@@ -544,7 +550,7 @@ fn apply_liquid_glass_theme(ctx: &Context) {
     style.visuals.widgets.active.bg_fill = Color32::from_rgba_unmultiplied(110, 220, 255, 118);
     style.visuals.selection.bg_fill = Color32::from_rgba_unmultiplied(90, 215, 255, 170);
     style.visuals.widgets.inactive.fg_stroke =
-        Stroke::new(1.0, Color32::from_rgba_unmultiplied(230, 242, 255, 210));
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(230, 242, 255, 210));
     ctx.set_style(style);
 }
 
