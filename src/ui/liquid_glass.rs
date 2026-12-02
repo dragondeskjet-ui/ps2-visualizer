@@ -126,9 +126,9 @@ impl LiquidGlassUi {
         }
 
         let alpha = self.hud_alpha;
-        let glass_fill = rgba(10, 14, 28, 208, alpha);
-        let glass_elevated = rgba(14, 20, 38, 228, alpha);
-        let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 76, alpha));
+        let glass_fill = rgba(8, 12, 24, 228, alpha);
+        let glass_elevated = rgba(10, 15, 30, 242, alpha);
+        let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 86, alpha));
         let inner_pill_fill = rgba(255, 255, 255, 18, alpha);
         let accent = rgba(96, 218, 255, 240, alpha);
         let text_primary = rgba(242, 247, 255, 245, alpha);
@@ -238,36 +238,40 @@ impl LiquidGlassUi {
         // ------------------------------------------------------------------
         if self.show_eq {
             egui::Area::new(Id::new("liquid_eq_drawer"))
-                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -162.0))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -166.0))
                 .show(ctx, |ui| {
                     Frame::none()
                         .fill(glass_elevated)
                         .stroke(rim_stroke)
                         .rounding(Rounding::same(22.0))
-                        .inner_margin(Margin::symmetric(18.0, 14.0))
+                        .inner_margin(Margin::symmetric(20.0, 14.0))
                         .show(ui, |ui| {
-                            ui.set_width(580.0);
+                            ui.set_width(660.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new("Ecualizador Hi-Fi 10 Bandas (f32)")
-                                        .size(13.0)
+                                        .size(13.5)
                                         .strong()
                                         .color(text_primary),
                                 );
                                 ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
                                     let eq_on = shared_eq.is_enabled();
-                                    let toggle_label = if eq_on { "Activo" } else { "Bypass" };
+                                    let toggle_label = if eq_on { "EQ: Activo" } else { "EQ: Bypass" };
                                     if glass_button(ui, toggle_label, eq_on, alpha).clicked() {
                                         shared_eq.set_enabled(!eq_on);
                                         self.notify_interaction();
                                     }
-                                    for p in EqPreset::ALL.iter().rev() {
-                                        if glass_button(ui, p.label(), false, alpha).clicked() {
-                                            shared_eq.set_preset(*p);
-                                            self.notify_interaction();
-                                        }
-                                    }
                                 });
+                            });
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for p in EqPreset::ALL {
+                                    if glass_button(ui, p.label(), false, alpha).clicked() {
+                                        shared_eq.set_preset(p);
+                                        self.notify_interaction();
+                                    }
+                                }
                             });
                             ui.add_space(10.0);
 
@@ -309,15 +313,15 @@ impl LiquidGlassUi {
         // ------------------------------------------------------------------
         if self.show_queue && !self.show_eq {
             egui::Area::new(Id::new("liquid_queue_drawer"))
-                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -162.0))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -166.0))
                 .show(ctx, |ui| {
                     Frame::none()
                         .fill(glass_elevated)
                         .stroke(rim_stroke)
                         .rounding(Rounding::same(22.0))
-                        .inner_margin(Margin::symmetric(16.0, 12.0))
+                        .inner_margin(Margin::symmetric(20.0, 14.0))
                         .show(ui, |ui| {
-                            ui.set_width(580.0);
+                            ui.set_width(660.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
