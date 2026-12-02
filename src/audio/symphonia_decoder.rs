@@ -52,14 +52,24 @@ impl SymphoniaDecoder {
             .format(&hint, mss, &format_opts, &meta_opts)
             .with_context(|| format!("Formato no reconocido o corrupto: {label}"))?;
 
-        let (mut title, mut artist, mut album) = (None, None, None);
+        let (mut title, mut artist, mut album, mut artwork) = (None, None, None, None);
         if let Some(md) = probed.metadata.get()
             && let Some(rev) = md.current()
         {
             extract_tags(rev.tags(), &mut title, &mut artist, &mut album);
+            if artwork.is_none()
+                && let Some(vis) = rev.visuals().first()
+            {
+                artwork = Some(vis.data.to_vec());
+            }
         }
         if let Some(rev) = probed.format.metadata().current() {
             extract_tags(rev.tags(), &mut title, &mut artist, &mut album);
+            if artwork.is_none()
+                && let Some(vis) = rev.visuals().first()
+            {
+                artwork = Some(vis.data.to_vec());
+            }
         }
 
         let track = probed
@@ -104,6 +114,7 @@ impl SymphoniaDecoder {
             channels,
             bits_per_sample,
             duration_secs,
+            artwork,
         };
 
         Ok(Self {

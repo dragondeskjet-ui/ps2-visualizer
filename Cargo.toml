@@ -12,6 +12,7 @@ egui = "0.30"
 egui-wgpu = "0.30"
 egui-winit = "0.30"
 glam = "0.29"
+image = { version = "0.25", default-features = false, features = ["jpeg", "png"] }
 pollster = "0.4"
 realfft = "3.4"
 rfd = "0.15"

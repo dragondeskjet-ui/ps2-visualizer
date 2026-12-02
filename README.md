@@ -2,31 +2,31 @@
 
 Reproductor de audio de alta fidelidad y bajo consumo en **Rust** para macOS (optimizado para Mac Intel, incluida arquitectura Ivy Bridge / Intel HD Graphics 4000), con visualizador de partículas 3D estilo **Winamp / PlayStation 2** e interfaz **Liquid Glass**.
 
-## Arquitectura del Plan
+## Características Completas (Fases 1–5)
 
-1. **Fase 1 — Motor de Audio Hi-Fi** ✅
-   - Decodificación nativa en `f32` con **Symphonia** (`FLAC`, `ALAC`, `AAC`, `MP3`, `MP4/M4A`, `WAV`, `OGG`).
-   - Salida **CoreAudio** (`cpal`) con **buffer circular SPSC sin bloqueos (`ringbuf`)**.
-   - Ajuste automático de frecuencia de muestreo (**Bit-Accurate** cuando el DAC lo soporta), *fold-down* multicanal (5.1/7.1 → Estéreo) y limitador suave transparente.
+1. **Motor de Audio Hi-Fi Universal**
+   - **Symphonia (puro Rust, `f32`):** `FLAC`, `ALAC`, `AAC`, `MP3`, `MP4/M4A`, `WAV`, `OGG`, `Vorbis`.
+   - **Dolby nativo (`AudioToolbox / ExtAudioFile`):** Soporte directo en macOS para **Dolby Digital (`AC-3`)** y **Dolby Digital Plus (`E-AC-3`)** con *fold-down* multicanal 5.1/7.1 → Estéreo (ITU-R BS.775).
+   - **Salida CoreAudio (`cpal`) + `ringbuf` sin bloqueos:** Ajuste **Bit-Accurate** de frecuencia de muestreo y limitador suave transparente.
+   - **Ecualizador Hi-Fi de 10 bandas (`31 Hz – 16 kHz`):** Bypass *bit-accurate* en modo *Flat*, más presets (*PS2 Bass*, *Warm Vinyl*, *Vocal*, *Electronic*).
 
-2. **Fase 2 — Visualizador 3D PS2 + FFT** ✅
-   - `wgpu` (Metal) con **12,000 partículas 3D instanciadas**, *additive blending* y brillo radial procedural (sin *blur* costoso).
-   - Análisis espectral en tiempo real con **`realfft`** (ventana de Hann, 32 bandas logarítmicas, sub-bajos/bajos/medios/agudos y detección adaptativa de *beat*).
+2. **Visualizador 3D PS2 + FFT**
+   - **Metal (`wgpu`):** 12,000 partículas instanciadas con *additive blending*, brillo radial procedural y 4 modos visuales (*PS2 Nebula*, *Cyber Vortex*, *Aurora Ribbon*, *Quantum Galaxy*).
+   - **Cámara 3D interactiva:** Arrastra con el ratón para orbitar y usa la rueda para hacer zoom (`R` o `0` para centrar).
+   - **Ahorro térmico inteligente:** Reduce la tasa de refresco en pausa y detiene el renderizado cuando la ventana está minimizada/oculta.
 
-3. **Fase 3 — Interfaz Liquid Glass (Actual)** ✅
-   - Ventana edge-to-edge en macOS con barra de título transparente.
-   - Overlay **`egui-wgpu`** estilo **Liquid Glass** con cápsula superior de telemetría Hi-Fi, mini espectro en vivo, dock inferior flotante, *seek scrubber*, selector nativo `+ Abrir` (`NSOpenPanel`), **cola de reproducción** y auto-ocultamiento suave cuando no mueves el ratón.
+3. **Interfaz Liquid Glass & Bundle `.app`**
+   - Ventana edge-to-edge en macOS con barra transparente, carátula de álbum incrustada, *seek scrubber*, cola de reproducción, selector `+ Abrir`, *drag & drop* y auto-ocultamiento suave.
+   - Compilación automática en **GitHub Actions** para Intel Mac (`x86_64-apple-darwin`) con paquete listo **`PS2 Visualizer.app`**.
 
-4. **Fase 4 — Dolby Digital & Pulido**
-   - Integración con **macOS AudioToolbox** para decodificación nativa de pistas **Dolby AC-3 / E-AC-3**.
+## Controles
 
-## Controles (Fase 3)
-
-Haz clic en **`+ Abrir`** o arrastra archivos o carpetas completas de música directamente sobre la ventana 3D:
-
-- `1` / `2` / `3` — Cambiar preset 3D (*PS2 Nebula*, *Cyber Vortex*, *Aurora Ribbon*)
+- `+ Abrir` o arrastrar archivos / carpetas de música sobre la ventana
+- `1` / `2` / `3` / `4` — Cambiar preset 3D
+- Arrastrar ratón / Rueda — Orbitar cámara 3D y Zoom (`R` para reiniciar)
 - `Espacio` — Pausar / Reanudar
-- `Q` — Mostrar / Ocultar la cola de reproducción
-- `↑` / `↓` o `+` / `-` — Subir / Bajar volumen
+- `E` — Mostrar / Ocultar Ecualizador de 10 bandas
+- `Q` — Mostrar / Ocultar Cola de reproducción
+- `↑` / `↓` o `+` / `-` — Volumen
 - `←` / `→` — Retroceder / Avanzar 5 segundos
 - `Esc` — Salir

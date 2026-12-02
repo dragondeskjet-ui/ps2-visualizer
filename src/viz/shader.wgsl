@@ -157,7 +157,7 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
         );
         p_size *= (0.85 + band_val * 1.2 + beat * 0.6);
         alpha = (1.0 - abs(z) / 8.0) * (0.55 + energy * 0.45);
-    } else {
+    } else if (preset < 2.5) {
         // PRESET 3: Aurora Ribbon (flowing 3D harmonic waves)
         let x = (idx - 0.5) * 9.5;
         let lane = floor(layer * 5.0);
@@ -177,6 +177,29 @@ fn vs_main(vert: VertexInput, inst: InstanceInput) -> VertexOutput {
         );
         p_size *= (0.85 + band_val * 1.15 + highs * 0.45);
         alpha = 0.62 + band_val * 0.38;
+    } else {
+        // PRESET 4: Quantum Galaxy (4-arm logarithmic spiral + supernova core)
+        let arm = floor(layer * 4.0);
+        let arm_angle = arm * 1.5707963;
+        let r_norm = pow(idx, 0.72);
+        let r = 0.25 + r_norm * (4.1 + sub_bass * 0.9 + beat * 0.5);
+        let spiral = arm_angle + r * (1.25 + bass * 0.45) - time * (0.35 + energy * 0.35);
+        let spread = (phase - 3.14159) * (0.14 + 0.18 * r_norm);
+        let angle = spiral + spread;
+        let y = sin(r * 2.2 - time * 1.4 + phase) * (0.18 + band_val * 0.85) * (1.0 - r_norm * 0.45);
+        world_pos = vec3<f32>(cos(angle) * r, y, sin(angle) * r);
+
+        let core_mix = clamp(1.0 - r_norm * 1.3, 0.0, 1.0);
+        let outer_col = palette(
+            r_norm * 0.6 + time * 0.06 + arm * 0.12,
+            vec3<f32>(0.38, 0.48, 0.75),
+            vec3<f32>(0.45, 0.40, 0.35),
+            vec3<f32>(1.0, 1.0, 1.0),
+            vec3<f32>(0.55, 0.72, 0.92)
+        );
+        color = mix(outer_col, vec3<f32>(1.0, 0.88, 0.68), core_mix * (0.7 + beat * 0.3));
+        p_size *= (0.85 + band_val * 1.2 + core_mix * 0.6 + beat * 0.4);
+        alpha = (0.45 + band_val * 0.45 + core_mix * 0.3) * (1.0 - r_norm * 0.2);
     }
 
     // Billboard expansion in camera space for sharp spherical glow

@@ -1,15 +1,22 @@
 use std::path::PathBuf;
+use std::sync::Arc;
 use std::time::Instant;
 
 use egui::{
-    Align, Align2, Color32, Context, FontId, Frame, Id, Layout, Margin, Pos2, Rect, RichText,
-    Rounding, ScrollArea, Sense, Slider, Stroke, Vec2,
+    Align, Align2, Color32, ColorImage, Context, FontId, Frame, Id, Layout, Margin, Pos2, Rect,
+    RichText, Rounding, ScrollArea, Sense, Slider, Stroke, TextureHandle, TextureOptions, Vec2,
 };
 
+use crate::audio::eq::{EQ_BANDS, EQ_LABELS, EqPreset, SharedEq};
 use crate::audio::player::PlaybackSnapshot;
 use crate::viz::fft::AudioFeatures;
 
-pub const PRESET_LABELS: [&str; 3] = ["PS2 Nebula", "Cyber Vortex", "Aurora Ribbon"];
+pub const PRESET_LABELS: [&str; 4] = [
+    "PS2 Nebula",
+    "Cyber Vortex",
+    "Aurora Ribbon",
+    "Quantum Galaxy",
+];
 
 #[derive(Debug, Clone)]
 pub enum UiAction {
@@ -29,10 +36,12 @@ pub struct LiquidGlassUi {
     pub queue: Vec<PathBuf>,
     pub current_index: Option<usize>,
     pub show_queue: bool,
+    pub show_eq: bool,
     pub hud_alpha: f32,
     pub last_interaction: Instant,
     seeking_preview: Option<f64>,
     status_notice: Option<(String, Instant)>,
+    artwork_tex: Option<TextureHandle>,
     theme_initialized: bool,
 }
 
@@ -42,10 +51,12 @@ impl LiquidGlassUi {
             queue: Vec::new(),
             current_index: None,
             show_queue: false,
+            show_eq: false,
             hud_alpha: 1.0,
             last_interaction: Instant::now(),
             seeking_preview: None,
             status_notice: None,
+            artwork_tex: None,
             theme_initialized: false,
         }
     }
@@ -59,13 +70,33 @@ impl LiquidGlassUi {
         self.notify_interaction();
     }
 
+    /// Decodes embedded JPEG/PNG album artwork into a crisp GPU texture.
+    pub fn set_artwork(&mut self, ctx: &Context, raw_bytes: Option<&[u8]>) {
+        self.artwork_tex = None;
+        let Some(bytes) = raw_bytes else {
+            return;
+        };
+        if let Ok(img) = image::load_from_memory(bytes) {
+            let thumb = img.resize_to_fill(128, 128, image::imageops::FilterType::Triangle);
+            let rgba = thumb.to_rgba8();
+            let color_img = ColorImage::from_rgba_unmultiplied(
+                [rgba.width() as usize, rgba.height() as usize],
+                rgba.as_raw(),
+            );
+            let tex = ctx.load_texture("album_cover_art", color_img, TextureOptions::LINEAR);
+            self.artwork_tex = Some(tex);
+        }
+    }
+
     /// Updates the smooth auto-hide fade alpha and draws all Liquid Glass HUD panels.
+    #[allow(clippy::too_many_arguments)]
     pub fn render(
         &mut self,
         ctx: &Context,
         dt: f32,
         snapshot: Option<&PlaybackSnapshot>,
         features: &AudioFeatures,
+        shared_eq: &Arc<SharedEq>,
         preset: u8,
         volume: f32,
     ) -> Vec<UiAction> {
@@ -76,11 +107,12 @@ impl LiquidGlassUi {
 
         let mut actions = Vec::new();
 
-        // Keep HUD visible if paused, no track loaded, queue drawer open, or pointer interacting.
+        // Keep HUD visible if paused, no track loaded, drawer open, or pointer interacting.
         let idle_secs = self.last_interaction.elapsed().as_secs_f32();
         let keep_visible = snapshot.is_none()
             || snapshot.is_some_and(|s| s.paused)
             || self.show_queue
+            || self.show_eq
             || self.seeking_preview.is_some()
             || ctx.is_pointer_over_area()
             || idle_secs < 4.0;
@@ -94,8 +126,8 @@ impl LiquidGlassUi {
         }
 
         let alpha = self.hud_alpha;
-        let glass_fill = rgba(14, 20, 38, 152, alpha);
-        let glass_elevated = rgba(22, 31, 58, 178, alpha);
+        let glass_fill = rgba(14, 20, 38, 154, alpha);
+        let glass_elevated = rgba(20, 29, 54, 184, alpha);
         let rim_stroke = Stroke::new(1.0_f32, rgba(220, 238, 255, 58, alpha));
         let inner_pill_fill = rgba(255, 255, 255, 18, alpha);
         let accent = rgba(96, 218, 255, 240, alpha);
@@ -115,24 +147,25 @@ impl LiquidGlassUi {
                     .inner_margin(Margin::symmetric(16.0, 9.0))
                     .show(ui, |ui| {
                         ui.horizontal(|ui| {
-                            ui.spacing_mut().item_spacing.x = 10.0;
+                            ui.spacing_mut().item_spacing.x = 8.0;
 
                             // Hi-Fi Telemetry Badge
                             let badge_text = if let Some(s) = snapshot {
+                                let eq_tag = if shared_eq.is_enabled() { " • EQ" } else { "" };
                                 let bit_mode = if s.track.sample_rate == s.output_sample_rate {
                                     "Bit-Accurate"
                                 } else {
                                     "Resampled"
                                 };
                                 format!(
-                                    "{} • {:.1} kHz • {}",
+                                    "{} • {:.1} kHz • {}{}",
                                     s.track.codec,
                                     s.output_sample_rate as f32 / 1000.0,
-                                    bit_mode
+                                    bit_mode,
+                                    eq_tag
                                 )
                             } else {
-                                "Hi-Fi Engine Ready • Arrastra FLAC / ALAC / AAC / MP3 / WAV"
-                                    .to_string()
+                                "Hi-Fi Engine Ready • FLAC / ALAC / AAC / MP3 / Dolby".to_string()
                             };
 
                             Frame::none()
@@ -141,11 +174,7 @@ impl LiquidGlassUi {
                                 .rounding(Rounding::same(14.0))
                                 .inner_margin(Margin::symmetric(10.0, 4.0))
                                 .show(ui, |ui| {
-                                    ui.label(
-                                        RichText::new(badge_text)
-                                            .size(11.5)
-                                            .color(accent),
-                                    );
+                                    ui.label(RichText::new(badge_text).size(11.5).color(accent));
                                 });
 
                             // Mini live FFT spectrum bars
@@ -153,7 +182,7 @@ impl LiquidGlassUi {
 
                             ui.separator();
 
-                            // Visual Preset Pills
+                            // Visual Preset Pills (1..4)
                             for (idx, label) in PRESET_LABELS.iter().enumerate() {
                                 let selected = preset as usize == idx;
                                 let btn_fill = if selected {
@@ -205,11 +234,82 @@ impl LiquidGlassUi {
         }
 
         // ------------------------------------------------------------------
-        // 2. FLOATING PLAYLIST DRAWER (when toggled)
+        // 2. FLOATING 10-BAND HI-FI EQ DRAWER (when toggled)
         // ------------------------------------------------------------------
-        if self.show_queue {
+        if self.show_eq {
+            egui::Area::new(Id::new("liquid_eq_drawer"))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -162.0))
+                .show(ctx, |ui| {
+                    Frame::none()
+                        .fill(glass_elevated)
+                        .stroke(rim_stroke)
+                        .rounding(Rounding::same(22.0))
+                        .inner_margin(Margin::symmetric(18.0, 14.0))
+                        .show(ui, |ui| {
+                            ui.set_width(580.0);
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    RichText::new("Ecualizador Hi-Fi 10 Bandas (f32)")
+                                        .size(13.0)
+                                        .strong()
+                                        .color(text_primary),
+                                );
+                                ui.with_layout(Layout::right_to_left(Align::Center), |ui| {
+                                    let eq_on = shared_eq.is_enabled();
+                                    let toggle_label = if eq_on { "Activo" } else { "Bypass" };
+                                    if glass_button(ui, toggle_label, eq_on, alpha).clicked() {
+                                        shared_eq.set_enabled(!eq_on);
+                                        self.notify_interaction();
+                                    }
+                                    for p in EqPreset::ALL.iter().rev() {
+                                        if glass_button(ui, p.label(), false, alpha).clicked() {
+                                            shared_eq.set_preset(*p);
+                                            self.notify_interaction();
+                                        }
+                                    }
+                                });
+                            });
+                            ui.add_space(10.0);
+
+                            let mut gains = shared_eq.gains_db();
+                            ui.columns(EQ_BANDS, |cols| {
+                                for (i, col) in cols.iter_mut().enumerate() {
+                                    col.vertical_centered(|ui| {
+                                        ui.label(
+                                            RichText::new(format!("{:+.1}", gains[i]))
+                                                .font(FontId::monospace(10.0))
+                                                .color(accent),
+                                        );
+                                        let resp = ui.add(
+                                            Slider::new(&mut gains[i], -12.0..=12.0)
+                                                .vertical()
+                                                .show_value(false),
+                                        );
+                                        if resp.changed() {
+                                            shared_eq.set_band_db(i, gains[i]);
+                                            if !shared_eq.is_enabled() && gains[i].abs() > 0.05 {
+                                                shared_eq.set_enabled(true);
+                                            }
+                                            self.notify_interaction();
+                                        }
+                                        ui.label(
+                                            RichText::new(EQ_LABELS[i])
+                                                .size(10.5)
+                                                .color(text_muted),
+                                        );
+                                    });
+                                }
+                            });
+                        });
+                });
+        }
+
+        // ------------------------------------------------------------------
+        // 3. FLOATING PLAYLIST DRAWER (when toggled)
+        // ------------------------------------------------------------------
+        if self.show_queue && !self.show_eq {
             egui::Area::new(Id::new("liquid_queue_drawer"))
-                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -148.0))
+                .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -162.0))
                 .show(ctx, |ui| {
                     Frame::none()
                         .fill(glass_elevated)
@@ -217,7 +317,7 @@ impl LiquidGlassUi {
                         .rounding(Rounding::same(22.0))
                         .inner_margin(Margin::symmetric(16.0, 12.0))
                         .show(ui, |ui| {
-                            ui.set_width(560.0);
+                            ui.set_width(580.0);
                             ui.horizontal(|ui| {
                                 ui.label(
                                     RichText::new(format!(
@@ -325,7 +425,7 @@ impl LiquidGlassUi {
         }
 
         // ------------------------------------------------------------------
-        // 3. BOTTOM LIQUID GLASS PLAYER DOCK
+        // 4. BOTTOM LIQUID GLASS PLAYER DOCK (with Album Cover Art)
         // ------------------------------------------------------------------
         egui::Area::new(Id::new("liquid_bottom_dock"))
             .anchor(Align2::CENTER_BOTTOM, Vec2::new(0.0, -20.0))
@@ -336,10 +436,35 @@ impl LiquidGlassUi {
                     .rounding(Rounding::same(26.0))
                     .inner_margin(Margin::symmetric(20.0, 14.0))
                     .show(ui, |ui| {
-                        ui.set_width(640.0);
+                        ui.set_width(660.0);
 
-                        // Top row: Track Info + Open / Queue buttons
+                        // Top row: Artwork + Track Info + Open / EQ / Queue buttons
                         ui.horizontal(|ui| {
+                            // Liquid Glass Album Cover Art Thumbnail (or glowing disc fallback)
+                            if let Some(tex) = &self.artwork_tex {
+                                Frame::none()
+                                    .stroke(Stroke::new(1.0_f32, rgba(160, 230, 255, 110, alpha)))
+                                    .rounding(Rounding::same(12.0))
+                                    .show(ui, |ui| {
+                                        ui.add(
+                                            egui::Image::new(tex)
+                                                .fit_to_exact_size(Vec2::splat(46.0))
+                                                .rounding(Rounding::same(11.0))
+                                                .tint(rgba(255, 255, 255, 255, alpha)),
+                                        );
+                                    });
+                            } else {
+                                Frame::none()
+                                    .fill(rgba(74, 168, 255, 36, alpha))
+                                    .stroke(Stroke::new(1.0_f32, rgba(140, 220, 255, 78, alpha)))
+                                    .rounding(Rounding::same(12.0))
+                                    .inner_margin(Margin::same(12.0))
+                                    .show(ui, |ui| {
+                                        ui.label(RichText::new("♫").size(20.0).color(accent));
+                                    });
+                            }
+                            ui.add_space(6.0);
+
                             ui.vertical(|ui| {
                                 let (title, subtitle) = if let Some(s) = snapshot {
                                     let t = s
@@ -347,11 +472,8 @@ impl LiquidGlassUi {
                                         .title
                                         .clone()
                                         .unwrap_or_else(|| file_stem_name(&s.track.path));
-                                    let artist = s
-                                        .track
-                                        .artist
-                                        .as_deref()
-                                        .unwrap_or("Audio Hi-Fi");
+                                    let artist =
+                                        s.track.artist.as_deref().unwrap_or("Audio Hi-Fi");
                                     let sub = match &s.track.album {
                                         Some(alb) => format!("{artist} — {alb}"),
                                         None => format!("{artist} • {}", s.output_device),
@@ -360,7 +482,7 @@ impl LiquidGlassUi {
                                 } else {
                                     (
                                         "Sin pista activa".to_string(),
-                                        "Haz clic en '+ Abrir' o arrastra archivos de música a la ventana"
+                                        "Pulsa '+ Abrir' o arrastra FLAC / ALAC / MP3 / AC-3 aquí"
                                             .to_string(),
                                     )
                                 };
@@ -383,6 +505,23 @@ impl LiquidGlassUi {
                                 .clicked()
                                 {
                                     self.show_queue = !self.show_queue;
+                                    if self.show_queue {
+                                        self.show_eq = false;
+                                    }
+                                    self.notify_interaction();
+                                }
+                                if glass_button(
+                                    ui,
+                                    "EQ",
+                                    self.show_eq || shared_eq.is_enabled(),
+                                    alpha,
+                                )
+                                .clicked()
+                                {
+                                    self.show_eq = !self.show_eq;
+                                    if self.show_eq {
+                                        self.show_queue = false;
+                                    }
                                     self.notify_interaction();
                                 }
                                 if glass_button(ui, "+ Abrir", true, alpha).clicked() {

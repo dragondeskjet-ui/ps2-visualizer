@@ -1,17 +1,18 @@
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
-use std::time::Instant;
+use std::time::{Duration, Instant};
 
 use anyhow::Result;
 use winit::application::ApplicationHandler;
 use winit::dpi::LogicalSize;
-use winit::event::{ElementState, WindowEvent};
+use winit::event::{ElementState, MouseButton, MouseScrollDelta, WindowEvent};
 use winit::event_loop::{ActiveEventLoop, ControlFlow, EventLoop};
 use winit::keyboard::{Key, NamedKey};
 #[cfg(target_os = "macos")]
 use winit::platform::macos::WindowAttributesExtMacOS;
 use winit::window::{Window, WindowId};
 
+use crate::audio::eq::SharedEq;
 use crate::audio::output::VizTapConsumer;
 use crate::audio::player::HiFiPlayer;
 use crate::audio::symphonia_decoder::is_supported_extension;
@@ -37,12 +38,16 @@ struct VisualizerApp {
     egui_state: Option<egui_winit::State>,
     egui_renderer: Option<egui_wgpu::Renderer>,
     ui: LiquidGlassUi,
+    shared_eq: Arc<SharedEq>,
     player: Option<HiFiPlayer>,
     viz_tap: Option<VizTapConsumer>,
     analyzer: SpectrumAnalyzer,
     volume: f32,
     start_time: Instant,
     last_frame: Instant,
+    occluded: bool,
+    mouse_dragging: bool,
+    last_cursor: Option<(f64, f64)>,
 }
 
 impl VisualizerApp {
@@ -56,12 +61,16 @@ impl VisualizerApp {
             egui_state: None,
             egui_renderer: None,
             ui: LiquidGlassUi::new(),
+            shared_eq: Arc::new(SharedEq::new()),
             player: None,
             viz_tap: None,
             analyzer: SpectrumAnalyzer::new(48_000),
             volume: 0.85,
             start_time: now,
             last_frame: now,
+            occluded: false,
+            mouse_dragging: false,
+            last_cursor: None,
         }
     }
 
@@ -97,10 +106,12 @@ impl VisualizerApp {
         }
         self.viz_tap = None;
 
-        match HiFiPlayer::play_file(&path, self.volume) {
+        match HiFiPlayer::play_file(&path, self.volume, Arc::clone(&self.shared_eq)) {
             Ok((player, tap)) => {
                 let snap = player.snapshot();
                 self.analyzer.set_sample_rate(snap.output_sample_rate);
+                self.ui
+                    .set_artwork(&self.egui_ctx, snap.track.artwork.as_deref());
                 self.player = Some(player);
                 self.viz_tap = Some(tap);
                 self.ui.current_index = Some(idx);
@@ -108,6 +119,7 @@ impl VisualizerApp {
             }
             Err(err) => {
                 eprintln!("[Audio] Error al abrir '{}': {err:#}", path.display());
+                self.ui.set_artwork(&self.egui_ctx, None);
                 self.ui.set_notice(format!("Error al abrir pista: {err}"));
             }
         }
@@ -141,10 +153,10 @@ impl VisualizerApp {
                 UiAction::OpenFiles => {
                     if let Some(files) = rfd::FileDialog::new()
                         .add_filter(
-                            "Audio Hi-Fi",
+                            "Audio Hi-Fi & Dolby",
                             &[
                                 "flac", "alac", "m4a", "mp4", "aac", "mp3", "wav", "ogg", "oga",
-                                "aiff",
+                                "aiff", "ac3", "eac3",
                             ],
                         )
                         .pick_files()
@@ -175,7 +187,7 @@ impl VisualizerApp {
                 }
                 UiAction::SetPreset(preset) => {
                     if let Some(r) = &mut self.renderer {
-                        r.preset = preset.min(2);
+                        r.preset = preset.min(3);
                     }
                 }
                 UiAction::RemoveQueueIndex(idx) => {
@@ -188,6 +200,7 @@ impl VisualizerApp {
                                 }
                                 self.viz_tap = None;
                                 self.ui.current_index = None;
+                                self.ui.set_artwork(&self.egui_ctx, None);
                                 if idx < self.ui.queue.len() {
                                     self.play_queue_index(idx);
                                 }
@@ -204,6 +217,7 @@ impl VisualizerApp {
                         old.stop();
                     }
                     self.viz_tap = None;
+                    self.ui.set_artwork(&self.egui_ctx, None);
                 }
             }
         }
@@ -275,6 +289,34 @@ impl ApplicationHandler for VisualizerApp {
         window.request_redraw();
     }
 
+    fn about_to_wait(&mut self, event_loop: &ActiveEventLoop) {
+        if self.occluded {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            return;
+        }
+
+        let is_playing = self
+            .player
+            .as_ref()
+            .is_some_and(|p| !p.snapshot().paused);
+
+        // Thermal power saver: full 60fps while playing or animating HUD fade,
+        // gentle 15fps breathing when paused/idle.
+        if is_playing || self.ui.hud_alpha > 0.02 && self.ui.hud_alpha < 0.98 {
+            event_loop.set_control_flow(ControlFlow::Wait);
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        } else {
+            event_loop.set_control_flow(ControlFlow::WaitUntil(
+                Instant::now() + Duration::from_millis(66),
+            ));
+            if let Some(w) = &self.window {
+                w.request_redraw();
+            }
+        }
+    }
+
     fn window_event(
         &mut self,
         event_loop: &ActiveEventLoop,
@@ -304,6 +346,12 @@ impl ApplicationHandler for VisualizerApp {
                 }
                 event_loop.exit();
             }
+            WindowEvent::Occluded(occluded) => {
+                self.occluded = occluded;
+                if !occluded && let Some(w) = &self.window {
+                    w.request_redraw();
+                }
+            }
             WindowEvent::Resized(new_size) => {
                 if let Some(renderer) = &mut self.renderer {
                     renderer.resize(new_size.width, new_size.height);
@@ -311,6 +359,38 @@ impl ApplicationHandler for VisualizerApp {
             }
             WindowEvent::DroppedFile(path) => {
                 self.enqueue_paths(vec![path], self.player.is_none());
+            }
+            WindowEvent::MouseInput {
+                state,
+                button: MouseButton::Left,
+                ..
+            } => {
+                if state == ElementState::Pressed && !consumed_by_ui {
+                    self.mouse_dragging = true;
+                } else if state == ElementState::Released {
+                    self.mouse_dragging = false;
+                }
+            }
+            WindowEvent::CursorMoved { position, .. } => {
+                if self.mouse_dragging
+                    && !consumed_by_ui
+                    && let (Some((lx, ly)), Some(r)) = (self.last_cursor, &mut self.renderer)
+                {
+                    let dx = (position.x - lx) as f32;
+                    let dy = (position.y - ly) as f32;
+                    r.cam_yaw_offset += dx * 0.0065;
+                    r.cam_pitch = (r.cam_pitch + dy * 0.0055).clamp(-1.3, 1.3);
+                }
+                self.last_cursor = Some((position.x, position.y));
+            }
+            WindowEvent::MouseWheel { delta, .. } if !consumed_by_ui => {
+                if let Some(r) = &mut self.renderer {
+                    let scroll = match delta {
+                        MouseScrollDelta::LineDelta(_, y) => y * 0.45,
+                        MouseScrollDelta::PixelDelta(pos) => pos.y as f32 * 0.015,
+                    };
+                    r.cam_distance = (r.cam_distance - scroll).clamp(3.0, 12.0);
+                }
             }
             WindowEvent::KeyboardInput { event, .. }
                 if !consumed_by_ui && event.state == ElementState::Pressed =>
@@ -367,8 +447,27 @@ impl ApplicationHandler for VisualizerApp {
                                 r.preset = 2;
                             }
                         }
+                        "4" => {
+                            if let Some(r) = &mut self.renderer {
+                                r.preset = 3;
+                            }
+                        }
+                        "r" | "R" | "0" => {
+                            if let Some(r) = &mut self.renderer {
+                                r.reset_camera();
+                            }
+                        }
                         "q" | "Q" => {
                             self.ui.show_queue = !self.ui.show_queue;
+                            if self.ui.show_queue {
+                                self.ui.show_eq = false;
+                            }
+                        }
+                        "e" | "E" => {
+                            self.ui.show_eq = !self.ui.show_eq;
+                            if self.ui.show_eq {
+                                self.ui.show_queue = false;
+                            }
                         }
                         "+" | "=" => {
                             self.volume = (self.volume + 0.08).min(1.0);
@@ -388,6 +487,10 @@ impl ApplicationHandler for VisualizerApp {
                 }
             }
             WindowEvent::RedrawRequested => {
+                if self.occluded {
+                    return;
+                }
+
                 let now = Instant::now();
                 let dt = (now - self.last_frame).as_secs_f32().clamp(0.001, 0.1);
                 self.last_frame = now;
@@ -434,6 +537,7 @@ impl ApplicationHandler for VisualizerApp {
                             dt,
                             snapshot.as_ref(),
                             &features,
+                            &self.shared_eq,
                             preset,
                             self.volume,
                         );
@@ -479,10 +583,6 @@ impl ApplicationHandler for VisualizerApp {
                         }
                         Err(wgpu::SurfaceError::Timeout) => {}
                     }
-                }
-
-                if let Some(w) = &self.window {
-                    w.request_redraw();
                 }
             }
             _ => {}

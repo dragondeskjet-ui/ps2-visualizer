@@ -56,6 +56,9 @@ pub struct ParticleRenderer {
     uniform_buf: wgpu::Buffer,
     bind_group: wgpu::BindGroup,
     pub preset: u8,
+    pub cam_yaw_offset: f32,
+    pub cam_pitch: f32,
+    pub cam_distance: f32,
 }
 
 impl ParticleRenderer {
@@ -253,7 +256,16 @@ impl ParticleRenderer {
             uniform_buf,
             bind_group,
             preset: 0,
+            cam_yaw_offset: 0.0,
+            cam_pitch: 0.18,
+            cam_distance: 6.2,
         })
+    }
+
+    pub fn reset_camera(&mut self) {
+        self.cam_yaw_offset = 0.0;
+        self.cam_pitch = 0.18;
+        self.cam_distance = 6.2;
     }
 
     pub fn device(&self) -> &wgpu::Device {
@@ -287,11 +299,17 @@ impl ParticleRenderer {
     ) -> Result<(), wgpu::SurfaceError> {
         let aspect = self.config.width.max(1) as f32 / self.config.height.max(1) as f32;
 
-        // Smooth orbital camera reacting subtly to beat & bass
-        let cam_angle = elapsed * 0.22;
-        let cam_dist = 6.2 - features.beat * 0.45 - features.sub_bass * 0.35;
-        let cam_y = (elapsed * 0.31).sin() * 1.15;
-        let eye = Vec3::new(cam_angle.cos() * cam_dist, cam_y, cam_angle.sin() * cam_dist);
+        // Smooth orbital camera (auto-drift + user mouse orbit/zoom + beat pulse)
+        let cam_yaw = elapsed * 0.18 + self.cam_yaw_offset;
+        let cam_pitch = (self.cam_pitch + (elapsed * 0.25).sin() * 0.08).clamp(-1.35, 1.35);
+        let cam_dist = (self.cam_distance - features.beat * 0.42 - features.sub_bass * 0.32)
+            .clamp(2.6, 13.0);
+        let cos_p = cam_pitch.cos();
+        let eye = Vec3::new(
+            cam_yaw.cos() * cos_p * cam_dist,
+            cam_pitch.sin() * cam_dist,
+            cam_yaw.sin() * cos_p * cam_dist,
+        );
         let target = Vec3::ZERO;
         let up = Vec3::Y;
 

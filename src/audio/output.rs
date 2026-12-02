@@ -7,6 +7,8 @@ use cpal::{SampleFormat, SampleRate, Stream, StreamConfig};
 use ringbuf::traits::{Consumer, Observer, Producer, Split};
 use ringbuf::{HeapCons, HeapProd, HeapRb};
 
+use super::eq::{EqProcessor, SharedEq};
+
 /// Lock-free PCM tap for Phase 2 real-time FFT visualization.
 pub type VizTapProducer = HeapProd<f32>;
 pub type VizTapConsumer = HeapCons<f32>;
@@ -64,6 +66,7 @@ impl AudioOutput {
         preferred_sample_rate: u32,
         preferred_channels: usize,
         initial_volume: f32,
+        shared_eq: Arc<SharedEq>,
         mut viz_tap: Option<VizTapProducer>,
     ) -> Result<(Self, AudioRingSink)> {
         let host = cpal::default_host();
@@ -116,6 +119,7 @@ impl AudioOutput {
         let (producer, mut consumer) = HeapRb::<f32>::new(rb_capacity.max(8192)).split();
         let telemetry = Arc::new(OutputTelemetry::new(initial_volume));
         let cb_telemetry = Arc::clone(&telemetry);
+        let mut eq_proc = EqProcessor::new(sample_rate);
 
         let stream = device.build_output_stream(
             &config,
@@ -131,6 +135,8 @@ impl AudioOutput {
 
                 if to_read > 0 {
                     let read = consumer.pop_slice(&mut data[..to_read]);
+                    eq_proc.sync_if_needed(&shared_eq);
+                    eq_proc.process_interleaved(&mut data[..read], channels);
                     for sample in &mut data[..read] {
                         *sample = soft_limit(*sample * gain);
                     }

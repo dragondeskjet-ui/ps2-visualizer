@@ -6,12 +6,12 @@ use std::time::Duration;
 
 use anyhow::Result;
 
+use super::eq::SharedEq;
 use super::output::{
     AudioOutput, AudioRingSink, OutputTelemetry, VizTapConsumer, VizTapProducer, adapt_channels,
     create_viz_tap, resample_linear,
 };
-use super::symphonia_decoder::SymphoniaDecoder;
-use super::{AudioDecoder, TrackInfo};
+use super::{AudioDecoder, TrackInfo, open_best_decoder};
 
 enum DecoderCommand {
     Seek(f64),
@@ -46,10 +46,14 @@ pub struct HiFiPlayer {
 }
 
 impl HiFiPlayer {
-    /// Opens an audio file and immediately starts Hi-Fi playback.
-    /// Returns the player and a lock-free `VizTapConsumer` for real-time FFT analysis.
-    pub fn play_file(path: &Path, initial_volume: f32) -> Result<(Self, VizTapConsumer)> {
-        let mut decoder = SymphoniaDecoder::open_path(path)?;
+    /// Opens an audio file (Symphonia or macOS AudioToolbox for Dolby AC-3/E-AC-3)
+    /// and immediately starts Hi-Fi playback.
+    pub fn play_file(
+        path: &Path,
+        initial_volume: f32,
+        shared_eq: Arc<SharedEq>,
+    ) -> Result<(Self, VizTapConsumer)> {
+        let mut decoder = open_best_decoder(path)?;
         let info = decoder.info().clone();
 
         let (viz_prod, viz_cons) = create_viz_tap(16_384);
@@ -57,6 +61,7 @@ impl HiFiPlayer {
             info.sample_rate,
             info.channels,
             initial_volume,
+            shared_eq,
             Some(viz_prod),
         )?;
 
@@ -80,7 +85,7 @@ impl HiFiPlayer {
             .name("hifi-decoder".to_string())
             .spawn(move || {
                 decoder_loop(
-                    &mut decoder,
+                    decoder.as_mut(),
                     sink,
                     &track_clone,
                     worker_telemetry,

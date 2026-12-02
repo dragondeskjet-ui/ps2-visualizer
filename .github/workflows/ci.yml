@@ -31,9 +31,68 @@ jobs:
       - name: Build release binary for Intel Mac (x86_64-apple-darwin)
         run: cargo build --release --target x86_64-apple-darwin
 
-      - name: Upload Intel macOS binary artifact
+      - name: Package macOS .app bundle
+        run: |
+          APP_DIR="dist/PS2 Visualizer.app"
+          mkdir -p "$APP_DIR/Contents/MacOS" "$APP_DIR/Contents/Resources"
+          cp target/x86_64-apple-darwin/release/ps2-visualizer "$APP_DIR/Contents/MacOS/ps2-visualizer"
+          chmod +x "$APP_DIR/Contents/MacOS/ps2-visualizer"
+          printf "APPL????" > "$APP_DIR/Contents/PkgInfo"
+          cat > "$APP_DIR/Contents/Info.plist" << 'EOF'
+          <?xml version="1.0" encoding="UTF-8"?>
+          <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+          <plist version="1.0">
+          <dict>
+            <key>CFBundleName</key>
+            <string>PS2 Visualizer</string>
+            <key>CFBundleDisplayName</key>
+            <string>PS2 Visualizer Hi-Fi</string>
+            <key>CFBundleIdentifier</key>
+            <string>io.github.dragondeskjet.ps2visualizer</string>
+            <key>CFBundleVersion</key>
+            <string>0.1.0</string>
+            <key>CFBundleShortVersionString</key>
+            <string>0.1.0</string>
+            <key>CFBundleExecutable</key>
+            <string>ps2-visualizer</string>
+            <key>CFBundlePackageType</key>
+            <string>APPL</string>
+            <key>LSMinimumSystemVersion</key>
+            <string>10.15</string>
+            <key>NSHighResolutionCapable</key>
+            <true/>
+            <key>CFBundleDocumentTypes</key>
+            <array>
+              <dict>
+                <key>CFBundleTypeName</key>
+                <string>Audio File</string>
+                <key>CFBundleTypeRole</key>
+                <string>Viewer</string>
+                <key>CFBundleTypeExtensions</key>
+                <array>
+                  <string>flac</string>
+                  <string>alac</string>
+                  <string>m4a</string>
+                  <string>mp4</string>
+                  <string>aac</string>
+                  <string>mp3</string>
+                  <string>wav</string>
+                  <string>ogg</string>
+                  <string>ac3</string>
+                  <string>eac3</string>
+                </array>
+              </dict>
+            </array>
+          </dict>
+          </plist>
+          EOF
+          cd dist && zip -r -y ../PS2-Visualizer-macOS-Intel.zip "PS2 Visualizer.app"
+
+      - name: Upload Intel macOS binary & .app bundle
         uses: actions/upload-artifact@v4
         with:
-          name: ps2-visualizer-macos-intel
-          path: target/x86_64-apple-darwin/release/ps2-visualizer
+          name: ps2-visualizer-macos-intel-bundle
+          path: |
+            target/x86_64-apple-darwin/release/ps2-visualizer
+            PS2-Visualizer-macOS-Intel.zip
           if-no-files-found: error
