@@ -256,6 +256,18 @@ impl ParticleRenderer {
         })
     }
 
+    pub fn device(&self) -> &wgpu::Device {
+        &self.device
+    }
+
+    pub fn surface_format(&self) -> wgpu::TextureFormat {
+        self.config.format
+    }
+
+    pub fn surface_size(&self) -> (u32, u32) {
+        (self.config.width, self.config.height)
+    }
+
     pub fn resize(&mut self, width: u32, height: u32) {
         if width > 0 && height > 0 {
             self.config.width = width;
@@ -264,7 +276,15 @@ impl ParticleRenderer {
         }
     }
 
-    pub fn render(&mut self, elapsed: f32, features: &AudioFeatures) -> Result<(), wgpu::SurfaceError> {
+    pub fn render_with_overlay(
+        &mut self,
+        elapsed: f32,
+        features: &AudioFeatures,
+        egui_renderer: &mut egui_wgpu::Renderer,
+        paint_jobs: &[egui::ClippedPrimitive],
+        textures_delta: &egui::TexturesDelta,
+        screen_descriptor: &egui_wgpu::ScreenDescriptor,
+    ) -> Result<(), wgpu::SurfaceError> {
         let aspect = self.config.width.max(1) as f32 / self.config.height.max(1) as f32;
 
         // Smooth orbital camera reacting subtly to beat & bass
@@ -305,6 +325,10 @@ impl ParticleRenderer {
         self.queue
             .write_buffer(&self.uniform_buf, 0, bytemuck::bytes_of(&uniforms));
 
+        for (id, delta) in &textures_delta.set {
+            egui_renderer.update_texture(&self.device, &self.queue, *id, delta);
+        }
+
         let frame = self.surface.get_current_texture()?;
         let view_tex = frame
             .texture
@@ -315,6 +339,14 @@ impl ParticleRenderer {
             .create_command_encoder(&wgpu::CommandEncoderDescriptor {
                 label: Some("ps2-render-encoder"),
             });
+
+        egui_renderer.update_buffers(
+            &self.device,
+            &self.queue,
+            &mut encoder,
+            paint_jobs,
+            screen_descriptor,
+        );
 
         {
             let mut pass = encoder.begin_render_pass(&wgpu::RenderPassDescriptor {
@@ -345,8 +377,33 @@ impl ParticleRenderer {
             pass.draw_indexed(0..QUAD_INDICES.len() as u32, 0, 0..PARTICLE_COUNT);
         }
 
+        if !paint_jobs.is_empty() {
+            let mut ui_pass = encoder
+                .begin_render_pass(&wgpu::RenderPassDescriptor {
+                    label: Some("egui-liquid-glass-pass"),
+                    color_attachments: &[Some(wgpu::RenderPassColorAttachment {
+                        view: &view_tex,
+                        resolve_target: None,
+                        ops: wgpu::Operations {
+                            load: wgpu::LoadOp::Load,
+                            store: wgpu::StoreOp::Store,
+                        },
+                    })],
+                    depth_stencil_attachment: None,
+                    timestamp_writes: None,
+                    occlusion_query_set: None,
+                })
+                .forget_lifetime();
+
+            egui_renderer.render(&mut ui_pass, paint_jobs, screen_descriptor);
+        }
+
         self.queue.submit(Some(encoder.finish()));
         frame.present();
+
+        for id in &textures_delta.free {
+            egui_renderer.free_texture(id);
+        }
         Ok(())
     }
 }

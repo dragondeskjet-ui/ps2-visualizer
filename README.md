@@ -9,27 +9,24 @@ Reproductor de audio de alta fidelidad y bajo consumo en **Rust** para macOS (op
    - Salida **CoreAudio** (`cpal`) con **buffer circular SPSC sin bloqueos (`ringbuf`)**.
    - Ajuste automático de frecuencia de muestreo (**Bit-Accurate** cuando el DAC lo soporta), *fold-down* multicanal (5.1/7.1 → Estéreo) y limitador suave transparente.
 
-2. **Fase 2 — Visualizador 3D PS2 + FFT (Actual)** ✅
+2. **Fase 2 — Visualizador 3D PS2 + FFT** ✅
    - `wgpu` (Metal) con **12,000 partículas 3D instanciadas**, *additive blending* y brillo radial procedural (sin *blur* costoso).
    - Análisis espectral en tiempo real con **`realfft`** (ventana de Hann, 32 bandas logarítmicas, sub-bajos/bajos/medios/agudos y detección adaptativa de *beat*).
-   - Compilación y pruebas automatizadas en **GitHub Actions** (generando binario `x86_64-apple-darwin` para Mac Intel).
 
-3. **Fase 3 — Interfaz Liquid Glass**
-   - Ventana translúcida nativa de macOS (`NSVisualEffectView`) + overlay `egui-wgpu` con controles flotantes auto-ocultables y cola de reproducción.
+3. **Fase 3 — Interfaz Liquid Glass (Actual)** ✅
+   - Ventana edge-to-edge en macOS con barra de título transparente.
+   - Overlay **`egui-wgpu`** estilo **Liquid Glass** con cápsula superior de telemetría Hi-Fi, mini espectro en vivo, dock inferior flotante, *seek scrubber*, selector nativo `+ Abrir` (`NSOpenPanel`), **cola de reproducción** y auto-ocultamiento suave cuando no mueves el ratón.
 
 4. **Fase 4 — Dolby Digital & Pulido**
    - Integración con **macOS AudioToolbox** para decodificación nativa de pistas **Dolby AC-3 / E-AC-3**.
 
-## Controles (Fase 2)
+## Controles (Fase 3)
 
-Arrastra cualquier archivo (`FLAC`, `ALAC`, `M4A`, `MP3`, `WAV`, `OGG`) directamente sobre la ventana 3D, o pásalo por línea de comandos:
+Haz clic en **`+ Abrir`** o arrastra archivos o carpetas completas de música directamente sobre la ventana 3D:
 
-```bash
-./ps2-visualizer /ruta/a/tu/cancion.flac
-```
-
-- `1` / `2` / `3` — Cambiar preset 3D (*PS2 Nebula Core*, *Cyber Vortex*, *Aurora Ribbon*)
+- `1` / `2` / `3` — Cambiar preset 3D (*PS2 Nebula*, *Cyber Vortex*, *Aurora Ribbon*)
 - `Espacio` — Pausar / Reanudar
+- `Q` — Mostrar / Ocultar la cola de reproducción
 - `↑` / `↓` o `+` / `-` — Subir / Bajar volumen
 - `←` / `→` — Retroceder / Avanzar 5 segundos
 - `Esc` — Salir
